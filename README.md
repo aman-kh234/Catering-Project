@@ -1,8 +1,8 @@
-# Catering rental billing
-Install Python 3.11 or 3.12 from python.org (enable PATH). Extract the ZIP, then double-click START.bat. First startup requires internet for dependencies. Later the app runs locally. Alternatively: `python -m pip install -r requirements.txt` then `python -m streamlit run app.py --server.address 127.0.0.1`.
+# Catering Billing V3
+Python 3.11/3.12. Run `python -m pip install -r requirements.txt` then `python -m streamlit run app.py`, or double-click START.bat on Windows.
 
-1. Open Price master, download the Excel workbook, replace sample prices and add items/aliases, save and upload it. Keep the headers unchanged. Use numeric rates, not formulas. Aliases are comma-separated; avoid overlapping aliases.
-2. Open New bill, enter business/customer details and one material per line, e.g. `200 steel plates` or `steel plates 200`. Click Match materials. Confirm unknown/ambiguous names manually.
-3. Select whether to customize rates. Overrides apply only to this bill. Rates are assumed per item per rental, not per day. Add transport, discount and advance if needed.
-4. Confirm and save, then download PDF. Bill history allows re-download of saved bills with original prices. PDF is an ordinary rental bill, not a GST tax invoice. Use English/Latin text in PDF fields; Hindi aliases are supported for input matching but PDF font does not support Hindi.
-5. Back up the data folder (Excel and SQLite database) regularly. Do not expose the local server to the internet; no authentication is included. Inventory/returns and WhatsApp integration are not included in this version; share downloaded PDFs manually.
+AI is the default. Copy .streamlit/secrets.example.toml to .streamlit/secrets.toml and replace the placeholder with your own key, or enter the key in the app. For Streamlit Cloud, paste the TOML in app Settings > Secrets. Never commit real secrets. API usage is billed separately. Model configurable via OPENAI_MODEL.
+
+Paste a WhatsApp conversation and click Understand WhatsApp & match materials. Shared quantities apply to each independent utensil; catalog bundles stay together. Review matches and warnings, select whether to override prices, enter party name, confirm and download PDF. Unknown items require a catalog match; add missing items to the Excel master first. The bundled workbook is illustrative; retain your actual master when upgrading. Existing local bills can be retained by keeping data/bills.db. Offline mode is basic and does not reliably interpret arbitrary chat or corrections.
+
+Deploy app.py from GitHub with requirements.txt and data/Utensil_Master.xlsx. Streamlit Cloud local storage is not durable; do not rely on it for permanent bills or catalog edits. Restrict access to trusted users before entering customer data or using a server API key. PDF supports English text. AI calls and browser UI require live testing.

@@ -1,6 +1,8 @@
 import streamlit as st
 from billing import *
 from datetime import date
+import os
+from smart import extract, match
 st.set_page_config(page_title='Catering Billing',page_icon='🍽️',layout='wide')
 init()
 st.title('Catering rental billing')
@@ -20,28 +22,43 @@ with new:
     business=st.text_input('Business name','My Catering & Utensil Rentals')
     a,b=st.columns(2)
     party=a.text_input('Party / customer name');phone=b.text_input('Phone');address=a.text_input('Address');day=b.date_input('Bill date',date.today())
-    raw=st.text_area('Rented materials — one item per line', '200 steel plates\n100 quarter plates\n250 spoons\n200 water glasses\n5 large patila',height=180)
-    if st.button('Match materials'):
+    def config(key, default=''):
+        try: return os.getenv(key) or st.secrets.get(key,default)
+        except FileNotFoundError: return os.getenv(key) or default
+    configured=config('OPENAI_API_KEY')
+    ai=st.radio('Processing mode',['AI — intelligent WhatsApp processing','Offline — basic parsing'],horizontal=True).startswith('AI')
+    api_key=configured or (st.text_input('OpenAI API key',type='password') if ai else '')
+    if ai: st.caption('AI sends the pasted conversation and catalog to OpenAI. Remove unnecessary personal information. API charges may apply.')
+    if ai and not api_key: st.info('Configure OPENAI_API_KEY in Streamlit Secrets or enter it above.')
+    raw=st.text_area('Paste WhatsApp chat or rented materials', '200 steel plates\n100 quarter plates\n250 spoons\n200 water glasses\n5 large patila',height=180)
+    if st.button('Understand WhatsApp & match materials',disabled=ai and not api_key):
         try:
-            st.session_state.parsed=parse(raw,aliases);st.session_state.source=raw;st.session_state.rev=st.session_state.get('rev',0)+1;st.session_state.pop('saved',None)
-        except ValueError as e:st.session_state.pop('parsed',None);st.error(str(e))
+            result=extract(raw,rates,aliases,api_key if ai else None,model=config('OPENAI_MODEL','gpt-4.1-mini'));
+            if ai and not (api_key or os.getenv('OPENAI_API_KEY')):raise ValueError('Enter an API key or disable AI mode')
+            if not result['items']:raise ValueError('No items found. Check the input.')
+            st.session_state.result=result;st.session_state.parsed=[(r['qty'],r['name'],*match(r['name'],aliases)) for r in result['items']];st.session_state.source=raw;st.session_state.rev=st.session_state.get('rev',0)+1;st.session_state.pop('saved',None)
+        except Exception as e:st.session_state.pop('parsed',None);st.error(str(e))
     if 'parsed' in st.session_state and st.session_state.source==raw:
-        rev=st.session_state.rev; items=[]; unresolved=False
-        override=st.radio('Do you want to change any rental prices for this party?', ['No — use Excel prices','Yes — customize prices'])
+        rev=st.session_state.rev; items=[]; unresolved=False; result=st.session_state.result
+        for warning in result['warnings']:st.warning(warning)
+        st.caption('Extracted order — one row per independent material')
+        st.code('\n'.join(f"{r['qty']} {r['name']}" for r in result['items']),language=None)
+        reviewed=st.checkbox('I reviewed all extracted items, quantities and warnings',key=f'review{rev}')
+        override=st.radio('Do you want to change any rental prices for this party?', ['No — use Excel prices','Yes — customize prices'],index=int(any(r.get('rate') is not None for r in result['items'])),key=f'override{rev}')
         for idx,(qty,name,exact,suggestions) in enumerate(st.session_state.parsed):
-            a,b,c,d=st.columns([3,1,2,2]);options=['Select item']+list(rates);default=options.index(exact[0]) if len(exact)==1 and exact[0] in rates else 0
+            a,b,c,d=st.columns([3,1,2,2]);options=['Select item']+list(dict.fromkeys(suggestions+list(rates)));default=options.index(exact[0]) if len(exact)==1 and exact[0] in rates else 0
             chosen=a.selectbox(f'{name} (match)',options,index=default,key=f'm{rev}_{idx}')
             if chosen=='Select item':
                 a.caption('Suggestions: '+(', '.join(suggestions) or 'None'));unresolved=True;continue
             q=b.number_input('Qty',min_value=1,value=qty,step=1,key=f'q{rev}_{idx}'); rate=rates[chosen]
-            if override.startswith('Yes'):rate=money(c.number_input('Rate INR',min_value=0.0,value=float(rate),step=.5,key=f'r{rev}_{idx}_{chosen}'))
+            if override.startswith('Yes'):rate=money(c.number_input('Rate INR',min_value=0.0,value=float(result['items'][idx]['rate'] if result['items'][idx].get('rate') is not None else rate),step=.5,key=f'r{rev}_{idx}_{chosen}'))
             else:c.metric('Standard rate',f'₹{rate}')
             d.metric('Amount',f'₹{rate*q:,.2f}');items.append(dict(name=chosen,qty=q,rate=str(rate)))
-        a,b,c=st.columns(3);transport=a.number_input('Transport INR',min_value=0.0);discount=b.number_input('Discount INR',min_value=0.0);advance=c.number_input('Advance INR',min_value=0.0)
+        a,b,c=st.columns(3);transport=a.number_input('Transport INR',min_value=0.0,value=float(result['transport']),key=f't{rev}');discount=b.number_input('Discount INR',min_value=0.0,value=float(result['discount']),key=f'd{rev}');advance=c.number_input('Advance INR',min_value=0.0,value=float(result['advance']),key=f'a{rev}')
         try:
             sums=totals(items,transport,discount,advance);st.metric('Grand total',f'₹{Decimal(sums["total"]):,.2f}');st.metric('Balance due / excess if negative',f'₹{Decimal(sums["balance"]):,.2f}')
             data=dict(business=business,party=party,phone=phone,address=address,date=day.isoformat(),items=items,transport=str(money(transport)),discount=str(money(discount)),advance=str(money(advance)),**sums)
-            if st.button('Confirm and save bill',type='primary',disabled=unresolved or not party.strip() or not business.strip() or not items or st.session_state.get('saved_data')==data):
+            if st.button('Confirm and save bill',type='primary',disabled=not reviewed or unresolved or not party.strip() or not business.strip() or not items or st.session_state.get('saved_data')==data):
                 preview=pdf(0,data);bid=save_bill(data);st.session_state.saved=(bid,pdf(bid,data));st.session_state.saved_data=data
             if 'saved' in st.session_state and st.session_state.get('saved_data')==data:
                 bid,content=st.session_state.saved;st.success(f'Bill #{bid:05d} saved');st.download_button('Download PDF bill',content,f'BILL-{bid:05d}.pdf','application/pdf')
