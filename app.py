@@ -5,21 +5,82 @@ import os
 from smart import extract, match
 from voice import transcribe_english
 import hashlib
-st.set_page_config(page_title='Catering Billing',page_icon='🍽️',layout='wide')
+import pandas as pd
+from price_store import Store, HEAD, excel, read_excel, validate
+st.set_page_config(page_title='Catering Billing',page_icon='🍽️',layout='centered')
 init()
-st.title('Catering rental billing V5')
-new,master,old=st.tabs(['New bill','Price master','Bill history'])
+st.markdown("""<style>
+.block-container {max-width: 850px; padding-top: 2.5rem; padding-bottom: 6rem;}
+.stButton button, .stDownloadButton button, .stFormSubmitButton button {min-height: 46px; width: 100%; border-radius: 12px;}
+textarea, input {font-size: 16px !important;}
+@media(max-width: 600px) {.block-container {padding-left: 1rem; padding-right: 1rem;} [data-testid="stHorizontalBlock"] {flex-wrap: wrap;} [data-testid="stColumn"] {min-width: 100% !important; flex: 1 1 100% !important;} }
+</style>""", unsafe_allow_html=True)
+st.title('Catering Billing V7')
+new,master,old=st.tabs(['New bill','Prices','History'])
 with master:
-    st.caption('Download, edit in Excel, then upload. Existing bills retain their original rates.')
-    st.download_button('Download price master',MASTER.read_bytes(),MASTER.name)
-    upload=st.file_uploader('Replace price master',type=['xlsx'])
-    if st.button('Save uploaded master',disabled=upload is None):
-        try:
-            raw=upload.getvalue();load_master(io.BytesIO(raw));tmp=MASTER.with_suffix('.tmp');tmp.write_bytes(raw);tmp.replace(MASTER);st.session_state.pop('parsed',None);st.success('Master updated')
-        except Exception as e:st.error(str(e))
     try:
-        rates,aliases=load_master();st.dataframe([{'Item':k,'Rate (INR)':float(v)} for k,v in rates.items()],hide_index=True)
-    except Exception as e:st.error(str(e));st.stop()
+        try: settings=dict(st.secrets)
+        except FileNotFoundError: settings={}
+        store=Store(settings)
+        rows=store.read()
+        st.caption(f'{len(rows)} existing materials loaded. Aliases are optional.')
+        if store.sheet is None: st.warning('Local Excel: cloud restarts may erase changes. Configure Google Sheets for durable storage.')
+        else: st.success('Google Sheets connected')
+        revision=st.session_state.get('master_revision',0)
+        def commit_catalog(updated):
+            store.save(updated)
+            st.session_state.pop('parsed',None)
+            st.session_state.master_revision=revision+1
+            st.session_state.master_notice='Price master saved.'
+            st.rerun()
+        with st.expander('＋ Add new material', expanded=False):
+            with st.form('add_material',clear_on_submit=True):
+                name=st.text_input('Material name')
+                price=st.number_input('Rental price (₹)',min_value=0.0,step=0.5)
+                alias=st.text_input('Aliases (optional)')
+                if st.form_submit_button('Add and save',type='primary'):
+                    try: commit_catalog(rows+[dict(zip(HEAD,[name,price,alias]))])
+                    except Exception as e: st.error(str(e))
+        view=st.radio('Catalog view',['Mobile cards','Excel table'],horizontal=True)
+        if view=='Mobile cards':
+            search=st.text_input('Search existing materials')
+            filtered=[(i,r) for i,r in enumerate(rows) if search.casefold() in (r[HEAD[0]]+' '+r[HEAD[2]]).casefold()]
+            pages=max(1,(len(filtered)+19)//20)
+            page=st.selectbox('Page',range(1,pages+1),key=f'page_{revision}_{search}') if pages>1 else 1
+            for i,r in filtered[(page-1)*20:page*20]:
+                with st.expander(f'{r[HEAD[0]]}  ·  ₹{r[HEAD[1]]:,.2f}'):
+                    with st.form(f'edit_{revision}_{i}'):
+                        name=st.text_input('Material name',r[HEAD[0]])
+                        price=st.number_input('Rental price (₹)',min_value=0.0,value=float(r[HEAD[1]]),step=0.5)
+                        alias=st.text_input('Aliases (optional)',r[HEAD[2]])
+                        delete=st.checkbox('Confirm removal of this material')
+                        save=st.form_submit_button('Save material',type='primary')
+                        remove=st.form_submit_button('Delete material')
+                        if save or remove:
+                            try:
+                                updated=list(rows)
+                                if remove:
+                                    if not delete: raise ValueError('Tick confirm removal first.')
+                                    updated.pop(i)
+                                else: updated[i]=dict(zip(HEAD,[name,price,alias]))
+                                commit_catalog(updated)
+                            except Exception as e: st.error(str(e))
+        else:
+            with st.form('master_form'):
+                edited=st.data_editor(pd.DataFrame(rows,columns=HEAD),num_rows='dynamic',hide_index=True,key=f'master_editor_{revision}',column_config={HEAD[0]:st.column_config.TextColumn('Material name',required=True),HEAD[1]:st.column_config.NumberColumn('Rental price (INR)',min_value=0.0,step=0.5,required=True),HEAD[2]:st.column_config.TextColumn('Aliases (optional)')},use_container_width=True)
+                if st.form_submit_button('Save all changes',type='primary'):
+                    try: commit_catalog(edited.astype(object).where(pd.notna(edited),None).to_dict('records'))
+                    except Exception as e: st.error(str(e))
+        if st.session_state.pop('master_notice',None):st.success('Price master saved.')
+        st.download_button('Download current Excel',excel(rows),MASTER.name)
+        with st.expander('Optional bulk Excel import'):
+            upload=st.file_uploader('Replace price master',type=['xlsx'])
+            if st.button('Save uploaded master',disabled=upload is None):
+                try:
+                    store.save(read_excel(io.BytesIO(upload.getvalue())));st.session_state.pop('parsed',None);st.session_state.master_revision=revision+1;st.rerun()
+                except Exception as e:st.error(str(e))
+        rates,aliases=load_master(io.BytesIO(excel(rows)))
+    except Exception as e:st.error('Price master unavailable: '+str(e));st.stop()
 with new:
     business=st.text_input('Business name','My Catering & Utensil Rentals')
     a,b=st.columns(2)
