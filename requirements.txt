@@ -1,5 +1,5 @@
-streamlit>=1.40,<2
+streamlit>=1.45,<2
 openpyxl>=3.1,<4
 reportlab>=4,<5
 
-openai>=1.40,<3
+openai>=1.75,<3

@@ -1,8 +1,6 @@
-# Catering Billing V3
-Python 3.11/3.12. Run `python -m pip install -r requirements.txt` then `python -m streamlit run app.py`, or double-click START.bat on Windows.
+# Catering Billing V5 — single-box voice typing
 
-AI is the default. Copy .streamlit/secrets.example.toml to .streamlit/secrets.toml and replace the placeholder with your own key, or enter the key in the app. For Streamlit Cloud, paste the TOML in app Settings > Secrets. Never commit real secrets. API usage is billed separately. Model configurable via OPENAI_MODEL.
-
-Paste a WhatsApp conversation and click Understand WhatsApp & match materials. Shared quantities apply to each independent utensil; catalog bundles stay together. Review matches and warnings, select whether to override prices, enter party name, confirm and download PDF. Unknown items require a catalog match; add missing items to the Excel master first. The bundled workbook is illustrative; retain your actual master when upgrading. Existing local bills can be retained by keeping data/bills.db. Offline mode is basic and does not reliably interpret arbitrary chat or corrections.
-
-Deploy app.py from GitHub with requirements.txt and data/Utensil_Master.xlsx. Streamlit Cloud local storage is not durable; do not rely on it for permanent bills or catalog edits. Restrict access to trusted users before entering customer data or using a server API key. PDF supports English text. AI calls and browser UI require live testing.
+Install: `pip install -r requirements.txt` then `python -m streamlit run app.py`.
+Configure OPENAI_API_KEY, OPENAI_MODEL and OPENAI_TRANSCRIBE_MODEL in Streamlit secrets as in the example. Never commit actual secrets.
+Paste WhatsApp text in the single conversation box. Start and stop the microphone below it. Speech is transcribed and translated to English automatically, appended to the same editable box, and the recorder resets. Repeat as needed. Click Understand WhatsApp chat & match materials, review all items and prices, then save and download the bill.
+Voice requires internet, API credits and microphone permission. Audio and transcript are sent to OpenAI. Translation and extraction can make mistakes. Ambiguous references require review. Keep your actual Excel master and existing database when upgrading. Cloud local storage is not durable. Sample rates are illustrative.

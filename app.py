@@ -3,9 +3,11 @@ from billing import *
 from datetime import date
 import os
 from smart import extract, match
+from voice import transcribe_english
+import hashlib
 st.set_page_config(page_title='Catering Billing',page_icon='🍽️',layout='wide')
 init()
-st.title('Catering rental billing')
+st.title('Catering rental billing V5')
 new,master,old=st.tabs(['New bill','Price master','Bill history'])
 with master:
     st.caption('Download, edit in Excel, then upload. Existing bills retain their original rates.')
@@ -30,15 +32,39 @@ with new:
     api_key=configured or (st.text_input('OpenAI API key',type='password') if ai else '')
     if ai: st.caption('AI sends the pasted conversation and catalog to OpenAI. Remove unnecessary personal information. API charges may apply.')
     if ai and not api_key: st.info('Configure OPENAI_API_KEY in Streamlit Secrets or enter it above.')
-    raw=st.text_area('Paste WhatsApp chat or rented materials', '200 steel plates\n100 quarter plates\n250 spoons\n200 water glasses\n5 large patila',height=180)
-    if st.button('Understand WhatsApp & match materials',disabled=ai and not api_key):
+    if 'whatsapp_chat' not in st.session_state:
+        st.session_state.whatsapp_chat = ''
+    if 'mic_version' not in st.session_state:
+        st.session_state.mic_version = 0
+    st.caption('Paste or type your WhatsApp chat. Record a voice command below; stopping the recording automatically translates and appends it to this same box. Audio is sent to OpenAI.')
+    raw=st.text_area('WhatsApp conversation',key='whatsapp_chat',height=260)
+    def append_voice():
+        audio=st.session_state.get(f'mic_{st.session_state.mic_version}')
+        if not audio or not api_key or not ai: return
         try:
-            result=extract(raw,rates,aliases,api_key if ai else None,model=config('OPENAI_MODEL','gpt-4.1-mini'));
+            text=transcribe_english(audio,api_key,config('OPENAI_TRANSCRIBE_MODEL','gpt-4o-mini-transcribe'),config('OPENAI_MODEL','gpt-4.1-mini'),rates)
+            previous=st.session_state.whatsapp_chat.rstrip()
+            st.session_state.whatsapp_chat=(previous+'\n'+text).strip()
+            st.session_state.pop('parsed',None)
+            st.session_state.pop('saved',None)
+            st.session_state.mic_version+=1
+            st.session_state.voice_notice='Voice instruction added to WhatsApp conversation.'
+        except Exception as e:
+            st.session_state.voice_notice='Voice failed. Record again or use Retry: '+str(e)
+    st.audio_input('🎙️ Speak to add text',key=f'mic_{st.session_state.mic_version}',on_change=append_voice,disabled=not ai or not api_key)
+    if st.session_state.get('voice_notice'):
+        st.info(st.session_state.voice_notice)
+        if st.session_state.voice_notice.startswith('Voice failed'):
+            st.button('Retry voice',on_click=append_voice)
+    combined=raw
+    if st.button('Understand WhatsApp chat & match materials',disabled=(ai and not api_key) or not raw.strip()):
+        try:
+            result=extract(combined,rates,aliases,api_key if ai else None,model=config('OPENAI_MODEL','gpt-4.1-mini'));
             if ai and not (api_key or os.getenv('OPENAI_API_KEY')):raise ValueError('Enter an API key or disable AI mode')
             if not result['items']:raise ValueError('No items found. Check the input.')
-            st.session_state.result=result;st.session_state.parsed=[(r['qty'],r['name'],*match(r['name'],aliases)) for r in result['items']];st.session_state.source=raw;st.session_state.rev=st.session_state.get('rev',0)+1;st.session_state.pop('saved',None)
+            st.session_state.result=result;st.session_state.parsed=[(r['qty'],r['name'],*match(r['name'],aliases)) for r in result['items']];st.session_state.source=combined;st.session_state.rev=st.session_state.get('rev',0)+1;st.session_state.pop('saved',None)
         except Exception as e:st.session_state.pop('parsed',None);st.error(str(e))
-    if 'parsed' in st.session_state and st.session_state.source==raw:
+    if 'parsed' in st.session_state and st.session_state.source==combined:
         rev=st.session_state.rev; items=[]; unresolved=False; result=st.session_state.result
         for warning in result['warnings']:st.warning(warning)
         st.caption('Extracted order — one row per independent material')
@@ -63,7 +89,7 @@ with new:
             if 'saved' in st.session_state and st.session_state.get('saved_data')==data:
                 bid,content=st.session_state.saved;st.success(f'Bill #{bid:05d} saved');st.download_button('Download PDF bill',content,f'BILL-{bid:05d}.pdf','application/pdf')
         except ValueError as e:st.error(str(e))
-    elif 'parsed' in st.session_state:st.info('Material list changed. Match materials again.')
+    elif 'parsed' in st.session_state:st.info('Text or voice instructions changed. Match materials again before saving.')
 with old:
     query=st.text_input('Search party or bill number')
     for bid,party,day,payload in history():
