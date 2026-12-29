@@ -15,7 +15,7 @@ st.markdown("""<style>
 textarea, input {font-size: 16px !important;}
 @media(max-width: 600px) {.block-container {padding-left: 1rem; padding-right: 1rem;} [data-testid="stHorizontalBlock"] {flex-wrap: wrap;} [data-testid="stColumn"] {min-width: 100% !important; flex: 1 1 100% !important;} }
 </style>""", unsafe_allow_html=True)
-st.title('Catering Billing V9')
+st.title('Catering Billing V11')
 new,master,old=st.tabs(['New bill','Prices','History'])
 with master:
     try:
@@ -130,7 +130,6 @@ with new:
         for warning in result['warnings']:st.warning(warning)
         st.caption('Extracted order — one row per independent material')
         st.code('\n'.join(f"{r['qty']} {r['name']}" for r in result['items']),language=None)
-        reviewed=st.checkbox('I reviewed all extracted items, quantities and warnings',key=f'review{rev}')
         override=st.radio('Do you want to change any rental prices for this party?', ['No — use Excel prices','Yes — customize prices'],index=int(any(r.get('rate') is not None for r in result['items'])),key=f'override{rev}')
         for idx,(qty,name,exact,suggestions) in enumerate(st.session_state.parsed):
             a,b,c,d=st.columns([3,1,2,2]);options=['Select item']+list(dict.fromkeys(suggestions+list(rates)));default=options.index(exact[0]) if len(exact)==1 and exact[0] in rates else 0
@@ -145,7 +144,7 @@ with new:
         try:
             sums=totals(items,transport,discount,advance);st.metric('Grand total',f'₹{Decimal(sums["total"]):,.2f}');st.metric('Balance due / excess if negative',f'₹{Decimal(sums["balance"]):,.2f}')
             data=dict(business=business,party=party,phone=phone,address=address,date=day.isoformat(),items=items,transport=str(money(transport)),discount=str(money(discount)),advance=str(money(advance)),**sums)
-            if st.button('Confirm and save bill',type='primary',disabled=not reviewed or unresolved or not party.strip() or not business.strip() or not items or st.session_state.get('saved_data')==data):
+            if st.button('Confirm and save bill',type='primary',disabled=unresolved or not party.strip() or not business.strip() or not items or st.session_state.get('saved_data')==data):
                 preview=pdf(0,data);bid=save_bill(data);st.session_state.saved=(bid,pdf(bid,data));st.session_state.saved_data=data
             if 'saved' in st.session_state and st.session_state.get('saved_data')==data:
                 bid,content=st.session_state.saved;st.success(f'Bill #{bid:05d} saved');st.download_button('Download PDF bill',content,f'BILL-{bid:05d}.pdf','application/pdf')
@@ -172,15 +171,29 @@ with old:
                 continue
             draft=st.session_state.history_draft
             prefix=f'hist_{bid}_{st.session_state.history_rev}'
-            st.caption('Tap any cell to edit. Use the + control to add a blank row, or select a material below. Select rows and use the delete control to remove them.')
+            st.caption('Tap any cell to edit. Use the + control to add a blank row, or select a material below. Tick the visible Delete checkboxes, then press Delete selected rows.')
             # Keep the editor input stable across reruns; its returned value is the draft.
             base_key=prefix+'_base'
             if base_key not in st.session_state:
                 st.session_state[base_key]=pd.DataFrame(draft['items'],columns=['name','qty','rate']).astype({'name':'string','qty':'Int64','rate':'float64'})
-            edited=st.data_editor(st.session_state[base_key],key=prefix+'_grid',hide_index=True,num_rows='dynamic',use_container_width=True,column_config={
+            select_all=st.checkbox('Select all rows for deletion',key=prefix+'_all')
+            grid=st.session_state[base_key].copy()
+            grid.insert(0,'remove',False)
+            edited=st.data_editor(grid,key=prefix+'_grid',hide_index=True,num_rows='dynamic',use_container_width=True,column_config={
+                'remove':st.column_config.CheckboxColumn('Delete',default=False,width='small'),
                 'name':st.column_config.TextColumn('Material',required=True,width='large'),
                 'qty':st.column_config.NumberColumn('Qty',min_value=1,step=1,required=True,format='%d'),
                 'rate':st.column_config.NumberColumn('Rate (INR)',min_value=0.0,required=True,format='%.2f')})
+            marked=edited['remove'].fillna(False).astype(bool)
+            if select_all: marked[:]=True
+            count=int(marked.sum())
+            st.caption(f'{count} rows selected for deletion')
+            if st.button(f'Delete selected rows ({count})',key=prefix+'_delete',disabled=count==0):
+                remaining=edited.loc[~marked,['name','qty','rate']].reset_index(drop=True)
+                st.session_state.history_rev+=1
+                next_prefix=f'hist_{bid}_{st.session_state.history_rev}'
+                st.session_state[next_prefix+'_base']=remaining
+                st.rerun()
             from math import isfinite
             valid_rows=True
             new_items=[]

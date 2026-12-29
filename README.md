@@ -24,3 +24,9 @@ Open History, expand a bill, tap Edit bill. Edit rows, add catalog items, remove
 
 ## V9: Inline history editing
 Edit bill replaces the read-only table with an editable grid. Search bill materials for quick quantity/rate edits, or search Price Master to add a forgotten item. Save the original bill before downloading the revised PDF.
+
+## V11: Visible deletion checkboxes
+Open History, choose Edit bill, tick the Delete column or Select all rows for deletion, then press Delete selected rows. Changes remain a draft until Save changes to original bill. Cancel editing discards them. Download the saved PDF after saving. At least one valid material must remain to save.
+
+## V11
+Removed the mandatory extracted-items review checkbox. Warnings and unresolved-item validation remain; history row deletion checkboxes are unchanged.
