@@ -15,7 +15,7 @@ st.markdown("""<style>
 textarea, input {font-size: 16px !important;}
 @media(max-width: 600px) {.block-container {padding-left: 1rem; padding-right: 1rem;} [data-testid="stHorizontalBlock"] {flex-wrap: wrap;} [data-testid="stColumn"] {min-width: 100% !important; flex: 1 1 100% !important;} }
 </style>""", unsafe_allow_html=True)
-st.title('Catering Billing V7')
+st.title('Catering Billing V9')
 new,master,old=st.tabs(['New bill','Prices','History'])
 with master:
     try:
@@ -153,8 +153,82 @@ with new:
     elif 'parsed' in st.session_state:st.info('Text or voice instructions changed. Match materials again before saving.')
 with old:
     query=st.text_input('Search party or bill number')
+    if st.session_state.pop('history_notice',None): st.success('Bill updated. Download the revised PDF below.')
     for bid,party,day,payload in history():
         if query.casefold() not in f'{bid:05d} {party}'.casefold():continue
         data=json.loads(payload)
-        with st.expander(f'#{bid:05d} | {party} | {day} | INR {data["total"]}'):
-            st.write('Balance:',data['balance']);st.dataframe(data['items']);st.download_button('Download PDF',pdf(bid,data),f'BILL-{bid:05d}.pdf','application/pdf',key=f'h{bid}')
+        with st.expander(f'#{bid:05d} | {party} | {day} | INR {data["total"]}', expanded=st.session_state.get('history_open')==bid):
+            editing=st.session_state.get('history_open')==bid and 'history_draft' in st.session_state
+            if not editing:
+                st.write('Balance:',data['balance'])
+                st.dataframe(data['items'],hide_index=True)
+                st.download_button('Download saved PDF',pdf(bid,data),f'BILL-{bid:05d}.pdf','application/pdf',key=f'h{bid}')
+                if st.button('Edit bill',key=f'editbill{bid}'):
+                    st.session_state.history_open=bid
+                    st.session_state.history_draft=json.loads(payload)
+                    st.session_state.history_original=payload
+                    st.session_state.history_rev=st.session_state.get('history_rev',0)+1
+                    st.rerun()
+                continue
+            draft=st.session_state.history_draft
+            prefix=f'hist_{bid}_{st.session_state.history_rev}'
+            st.caption('Tap any cell to edit. Use the + control to add a blank row, or select a material below. Select rows and use the delete control to remove them.')
+            # Keep the editor input stable across reruns; its returned value is the draft.
+            base_key=prefix+'_base'
+            if base_key not in st.session_state:
+                st.session_state[base_key]=pd.DataFrame(draft['items'],columns=['name','qty','rate']).astype({'name':'string','qty':'Int64','rate':'float64'})
+            edited=st.data_editor(st.session_state[base_key],key=prefix+'_grid',hide_index=True,num_rows='dynamic',use_container_width=True,column_config={
+                'name':st.column_config.TextColumn('Material',required=True,width='large'),
+                'qty':st.column_config.NumberColumn('Qty',min_value=1,step=1,required=True,format='%d'),
+                'rate':st.column_config.NumberColumn('Rate (INR)',min_value=0.0,required=True,format='%.2f')})
+            from math import isfinite
+            valid_rows=True
+            new_items=[]
+            for row in edited.to_dict('records'):
+                try:
+                    name=str(row['name']).strip() if pd.notna(row['name']) else ''
+                    qty=float(row['qty']); rate=float(row['rate'])
+                    if not name or not isfinite(qty) or not qty.is_integer() or qty<1 or not isfinite(rate) or rate<0: raise ValueError()
+                    new_items.append(dict(name=name,qty=int(qty),rate=str(money(rate))))
+                except (ValueError,TypeError,OverflowError): valid_rows=False
+            if valid_rows: draft['items']=new_items
+            else: st.warning('Complete all material names, quantities and rates before saving or adding catalog items.')
+            st.markdown('**Find an existing bill item**')
+            term=st.text_input('Search bill materials',key=prefix+'_find')
+            if term.strip():
+                matches=[(i,r) for i,r in enumerate(new_items) if term.casefold() in r['name'].casefold()]
+                if not matches: st.info('No matching bill items.')
+                else:
+                    idx=st.selectbox('Choose item to edit',[i for i,r in matches],format_func=lambda i:f"Row {i+1}: {new_items[i]['name']}",key=prefix+'_pick')
+                    item=new_items[idx]
+                    with st.form(prefix+'_quick_'+str(idx)):
+                        q=st.number_input('Quantity',min_value=1,value=item['qty'],step=1)
+                        r=st.number_input('Rate (INR)',min_value=0.0,value=float(item['rate']))
+                        if st.form_submit_button('Apply item changes',disabled=not valid_rows):
+                            draft['items'][idx].update(qty=int(q),rate=str(money(r)))
+                            st.session_state.history_rev+=1;st.rerun()
+            st.markdown('**Add forgotten material**')
+            selected=st.selectbox('Search Price Master and select material',[None]+list(rates),format_func=lambda x:x if x is not None else 'Type to search materials',key=prefix+'_select')
+            add_qty=st.number_input('Quantity to add',min_value=1,value=1,step=1,key=prefix+'_addqty')
+            if st.button('Add row',key=prefix+'_add',disabled=selected is None or not valid_rows):
+                draft['items'].append(dict(name=selected,qty=int(add_qty),rate=str(rates[selected])))
+                st.session_state.history_rev+=1;st.rerun()
+            for field,label in [('business','Business name'),('party','Customer name'),('phone','Phone'),('address','Address')]:
+                draft[field]=st.text_input(label,draft[field],key=f'{prefix}_{field}')
+            draft['date']=st.date_input('Bill date',date.fromisoformat(draft['date']),key=prefix+'_date').isoformat()
+            for field,label in [('transport','Transport INR'),('discount','Discount INR'),('advance','Advance INR')]:
+                draft[field]=str(money(st.number_input(label,min_value=0.0,value=float(draft[field]),key=f'{prefix}_{field}')))
+            try:
+                draft.update(totals(draft['items'],draft['transport'],draft['discount'],draft['advance']))
+                st.metric('Updated total (last valid rows)' if not valid_rows else 'Updated total',f'₹{Decimal(draft["total"]):,.2f}')
+                st.metric('Updated balance',f'₹{Decimal(draft["balance"]):,.2f}')
+                valid=valid_rows and bool(draft['items'] and draft['party'].strip() and draft['business'].strip() and all(i['name'].strip() for i in draft['items']))
+                if st.button('Save changes to original bill',type='primary',key=prefix+'_save',disabled=not valid):
+                    pdf(bid,draft)
+                    update_bill(bid,draft,st.session_state.history_original)
+                    st.session_state.pop('history_draft',None)
+                    st.session_state.pop('saved',None);st.session_state.pop('saved_data',None)
+                    st.session_state.history_notice=True;st.rerun()
+            except Exception as e:st.error(str(e))
+            if st.button('Cancel editing',key=prefix+'_cancel'):
+                st.session_state.pop('history_draft',None);st.rerun()

@@ -18,3 +18,9 @@ Open Price master, edit cells or use the + row control, then Save price master. 
 3. Share the spreadsheet with the service account client_email as Editor.
 4. In Streamlit Secrets, add GOOGLE_SHEET_ID (the ID between /d/ and /edit in the sheet URL) and GOOGLE_WORKSHEET = "Prices" at the top level. Add a [gcp_service_account] TOML section containing the service account JSON fields (private_key must preserve newlines). Keep existing OpenAI settings at the top level. Never commit credentials.
 5. Restart the app and verify the connected message. Verify the imported catalog. Subsequent bills use the latest sheet values. Avoid simultaneous edits by multiple users; saving replaces the catalog rows. Bill history still uses the original local SQLite database, which is not durable on Streamlit Cloud.
+
+## V8: Edit saved bills
+Open History, expand a bill, tap Edit bill. Edit rows, add catalog items, remove rows, or change customer details, transport, discount and advance. Save changes to original bill, then download saved PDF. Bill number is retained. Back up data/bills.db before upgrading. Local SQLite is not durable on Streamlit Cloud. Existing downloaded PDFs are not changed automatically.
+
+## V9: Inline history editing
+Edit bill replaces the read-only table with an editable grid. Search bill materials for quick quantity/rate edits, or search Price Master to add a forgotten item. Save the original bill before downloading the revised PDF.

@@ -75,3 +75,9 @@ def pdf(bid,d):
     labels=[('Subtotal','subtotal'),('Transport','transport'),('Discount','discount'),('Grand total','total'),('Advance paid','advance'),('Balance due' if Decimal(d['balance'])>=0 else 'Excess advance','balance')]
     for label,key in labels:story.append(p(f'{label}: INR {abs(Decimal(d[key])):,.2f}'))
     story.extend([Spacer(1,20),p('Thank you for your business.')]);SimpleDocTemplate(buf,pagesize=A4,rightMargin=45,leftMargin=45).build(story);return buf.getvalue()
+
+def update_bill(bid, data, expected_payload):
+    """Update the original invoice, rejecting concurrent changes."""
+    with sqlite3.connect(DB) as c:
+        cur=c.execute('UPDATE bills SET party=?, date=?, payload=? WHERE id=? AND payload=?', (data['party'],data['date'],json.dumps(data,ensure_ascii=False),bid,expected_payload))
+        if cur.rowcount != 1: raise ValueError('Bill changed elsewhere. Reopen it before saving.')
