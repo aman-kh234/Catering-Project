@@ -59,8 +59,8 @@ def parse(text,aliases):
         out.append((qty,name,exact,suggestions))
     if not out:raise ValueError('Enter at least one item')
     return out
-def totals(items,transport,discount,advance):
-    subtotal=sum((money(i['rate'])*i['qty'] for i in items),Decimal(0)); total=subtotal+money(transport)-money(discount)
+def totals(items,transport,discount,advance,kst=0,breakage=()):
+    subtotal=sum((money(i['rate'])*i['qty'] for i in list(items)+list(breakage)),Decimal(0)); total=subtotal+money(kst)+money(transport)-money(discount)
     if total<0:raise ValueError('Discount exceeds bill amount')
     return dict(subtotal=str(subtotal),total=str(total),balance=str(total-money(advance)))
 def save_bill(data):
@@ -68,16 +68,129 @@ def save_bill(data):
         cur=c.execute('INSERT INTO bills(party,date,payload) VALUES(?,?,?)',(data['party'],data['date'],json.dumps(data,ensure_ascii=False)));return cur.lastrowid
 def history():
     with sqlite3.connect(DB) as c:return c.execute('SELECT id,party,date,payload FROM bills ORDER BY id DESC').fetchall()
+BUSINESS='M.K. CROCKERY RENTAL'
+BUSINESS_ADDRESS='11, Balola, Bandhwari, Gurugram, Haryana - 122003'
+def priority(item):
+    n=norm(item['name'])
+    if re.search(r'chaf+ing|chaff?ing',n): return 0
+    if re.search(r'quarter|quater|qtr',n): return 2
+    if re.search(r'plate|thali',n) and 'platter' not in n: return 1
+    if re.search(r'katori|curry bowl',n): return 3
+    return 4
+
 def pdf(bid,d):
-    buf=io.BytesIO(); styles=getSampleStyleSheet(); p=lambda x:Paragraph(escape(str(x)),styles['BodyText']); story=[Paragraph(escape(d['business']),styles['Title']),Paragraph('UTENSIL RENTAL BILL',styles['Heading2']),p(f'Bill #{bid:05d} | Date: {d["date"]}'),p('Party: '+d['party']),p('Phone: '+d['phone']),p('Address: '+d['address']),Spacer(1,16)]
-    rows=[['Item','Qty','Rate (INR)','Amount (INR)']]+[[p(i['name']),str(i['qty']),f'{money(i["rate"]):,.2f}',f'{money(i["rate"])*i["qty"]:,.2f}'] for i in d['items']]
-    t=Table(rows,colWidths=[235,55,90,100],repeatRows=1);t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#174C50')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('FONTNAME',(0,0),(-1,0),'Helvetica-Bold'),('ALIGN',(1,1),(-1,-1),'RIGHT'),('VALIGN',(0,0),(-1,-1),'TOP'),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.whitesmoke,colors.white]),('BOTTOMPADDING',(0,0),(-1,-1),8),('TOPPADDING',(0,0),(-1,-1),8)]));story.extend([t,Spacer(1,16)])
-    labels=[('Subtotal','subtotal'),('Transport','transport'),('Discount','discount'),('Grand total','total'),('Advance paid','advance'),('Balance due' if Decimal(d['balance'])>=0 else 'Excess advance','balance')]
-    for label,key in labels:story.append(p(f'{label}: INR {abs(Decimal(d[key])):,.2f}'))
-    story.extend([Spacer(1,20),p('Thank you for your business.')]);SimpleDocTemplate(buf,pagesize=A4,rightMargin=45,leftMargin=45).build(story);return buf.getvalue()
+    from reportlab.lib.pagesizes import A3
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import PageBreak
+    final=Decimal(totals(d['items'],d.get('transport',0),d.get('discount',0),d.get('advance',0),d.get('kst',0),d.get('breakage',[]))['balance'])
+    entries=[('Rental',i) for i in sorted(d['items'],key=priority)]+[('Breakage charges',i) for i in sorted(d.get('breakage',[]),key=priority)]
+    def build(page,fs,chunk):
+        w,h=page; margin=30; width=w-2*margin-12
+        body=ParagraphStyle('body',fontName='Helvetica',fontSize=fs,leading=fs+2)
+        center=ParagraphStyle('center',parent=body,alignment=1)
+        title=ParagraphStyle('title',parent=center,fontName='Helvetica-Bold',fontSize=23,leading=28)
+        def p(v):return Paragraph(escape(str(v)),body)
+        def header():
+            from datetime import date
+
+            try:
+                display_date = date.fromisoformat(
+                    str(d['date'])
+                ).strftime('%d/%m/%Y')
+            except ValueError:
+                display_date = str(d['date'])
+
+            right = ParagraphStyle(
+                'right', parent=body, alignment=2
+            )
+
+            t = Table([
+                [Paragraph(BUSINESS, title), ''],
+                [Paragraph(BUSINESS_ADDRESS, center), ''],
+                [
+                    p(f'Bill No.: {bid:05d}'),
+                    Paragraph(
+                        escape('Date: ' + display_date),
+                        right
+                    )
+                ],
+                [p('M/s: ' + d['party']), '']
+            ], colWidths=[width / 2, width / 2])
+
+            t.setStyle(TableStyle([
+                ('SPAN', (0, 0), (1, 0)),
+                ('SPAN', (0, 1), (1, 1)),
+                ('SPAN', (0, 3), (1, 3)),
+                ('BOX', (0, 0), (-1, -1), .7, colors.black),
+                ('LINEBELOW', (0, 1), (-1, 1), .7, colors.black),
+                ('LINEBELOW', (0, 2), (-1, 2), .7, colors.black),
+                ('TOPPADDING', (0, 0), (-1, -1), 5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 5)
+            ]))
+
+            return [t]
+        widths=[width*x for x in (.08,.48,.10,.16,.18)]
+        def table(rows,summary=False):
+            t=Table(rows,colWidths=widths if not summary else [width-widths[-1],widths[-1]])
+            style=[('BOX',(0,0),(-1,-1),.7,colors.black),('LINEAFTER',(0,0),(-2,-1),.5,colors.black),('FONTSIZE',(0,0),(-1,-1),fs),('LEADING',(0,0),(-1,-1),fs+2),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),2),('BOTTOMPADDING',(0,0),(-1,-1),2),('ALIGN',(1 if summary else 2,0),(-1,-1),'RIGHT')]
+            if summary:style += [('LINEABOVE',(0,-1),(-1,-1),.8,colors.black),('FONTNAME',(0,-1),(-1,-1),'Helvetica-Bold')]
+            else:style += [('BACKGROUND',(0,0),(-1,0),colors.HexColor('#EEDB89')),('LINEBELOW',(0,0),(-1,0),.7,colors.black),('FONTNAME',(0,0),(-1,0),'Helvetica-Bold')]
+            t.setStyle(TableStyle(style));return t
+        def content(part,last):
+            story=header()
+            for section in ('Rental','Breakage charges'):
+                group=[i for label,i in part if label==section]
+                if not group:continue
+                if section != 'Rental':
+                    band = Table(
+                        [[Paragraph('<b>BREAKAGE CHARGES</b>', center)]],
+                        colWidths=[width]
+                    )
+
+                    band.setStyle(TableStyle([
+                        ('BOX', (0, 0), (-1, -1), .7, colors.black),
+                        ('BACKGROUND', (0, 0), (-1, -1),
+                        colors.HexColor('#EEDB89'))
+                    ]))
+
+                    story.append(band)
+                story.append(table([['No.','Description of goods','Qty','Rate (Rs.)','Amount (Rs.)']]+[[str(n),p(i['name']),str(i['qty']),f'{money(i["rate"]):,.2f}',f'{money(i["rate"])*i["qty"]:,.2f}'] for n,i in enumerate(group,1)]))
+            if last:
+                sums=[]
+                for label,key,sign in [('KST','kst',1),('To & fro','transport',1),('Discount','discount',-1),('Advance Paid','advance',-1)]:
+                    v=money(d.get(key,0))
+                    if v:sums.append([label,f'{sign*v:,.2f}'])
+                sums.append(['Total',f'Rs. {final:,.2f}']);story.extend([table(sums,True),Spacer(1,9),Paragraph('<i>Thank you for your business!</i>',center)])
+            return story
+        def fits(story):return sum(x.wrap(width,h)[1] for x in story)<=h-2*margin-14
+        if len(entries)<=70 and fits(content(entries,True)):return content(entries,True)
+        if not chunk:return None
+        rest=list(entries); story=[]
+        while rest:
+            n=min(70,len(rest))
+            while n and not fits(content(rest[:n],n==len(rest))):n-=1
+            if not n:raise ValueError('A material description is too long to fit on a page.')
+            if story:story.append(PageBreak())
+            story.extend(content(rest[:n],n==len(rest)));rest=rest[n:]
+        return story or content([],True)
+    for page,fs in [(A4,11),(A4,10),(A3,11),(A3,10)]:
+        story=build(page,fs,False)
+        if story is not None:break
+    else:page=A4;story=build(page,11,True)
+    def frame(c,doc):
+        w,h=page;c.setFillColor(colors.HexColor('#FFF3B5'));c.rect(0,0,w,h,fill=1,stroke=0);c.setStrokeColor(colors.black);c.setLineWidth(1.2);c.roundRect(18,18,w-36,h-36,6,stroke=1,fill=0)
+    buf=io.BytesIO();SimpleDocTemplate(buf,pagesize=page,rightMargin=30,leftMargin=30,topMargin=30,bottomMargin=30).build(story,onFirstPage=frame,onLaterPages=frame);return buf.getvalue()
 
 def update_bill(bid, data, expected_payload):
     """Update the original invoice, rejecting concurrent changes."""
     with sqlite3.connect(DB) as c:
         cur=c.execute('UPDATE bills SET party=?, date=?, payload=? WHERE id=? AND payload=?', (data['party'],data['date'],json.dumps(data,ensure_ascii=False),bid,expected_payload))
         if cur.rowcount != 1: raise ValueError('Bill changed elsewhere. Reopen it before saving.')
+
+
+def delete_bills(records):
+    """Atomically delete selected bills, rejecting stale records."""
+    with sqlite3.connect(DB) as c:
+        for bid,payload in records:
+            cur=c.execute('DELETE FROM bills WHERE id=? AND payload=?',(bid,payload))
+            if cur.rowcount!=1: raise ValueError('A selected bill changed. Refresh and select again.')

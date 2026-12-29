@@ -30,3 +30,15 @@ Open History, choose Edit bill, tick the Delete column or Select all rows for de
 
 ## V11
 Removed the mandatory extracted-items review checkbox. Warnings and unresolved-item validation remain; history row deletion checkboxes are unchanged.
+
+## V12
+Fixed business header and address, simple monochrome PDF, final Total after advance and discount, KST and To & fro. Existing history uses the new PDF layout. Attach text-based PDF, DOCX, TXT or legacy DOC (antiword required; Streamlit Cloud packages.txt installs it). Scanned PDFs need conversion to selectable text first. Attachments are processed before chat corrections; use AI mode. Preserve your actual Excel, database and secrets on upgrade. Uploaded document text is sent to OpenAI in AI mode.
+
+## V13
+Compact PDF with vertical rules and adaptive A4/A3 sizing; exceptionally long bills paginate rather than shrink below 8 pt.
+
+## V14
+KST is optional in new and edited bills; zero KST is omitted from PDFs. History supports year, month, exact date and party filters, and confirmed bulk deletion. Back up data/bills.db before deleting.
+
+## V15 upgrade
+Keep your existing data/Utensil_Master.xlsx, data/bills.db and secrets. The separate breakage catalog starts empty. In Price master choose Breakage prices and import your replacement-price Excel (same Item, Rate (INR), optional Aliases headers). With Google Sheets configured, a separate Breakage worksheet is created automatically; optionally set GOOGLE_BREAKAGE_WORKSHEET. Do not use the same worksheet name for both catalogs. Local files and SQLite history are not durable on Streamlit Cloud. Back up before upgrading. AI recognizes broken materials separately in new bills; manually add breakage to existing bills in History. Confirm extracted matches before saving. PDF tries A4/A3 at 10–11 pt, then paginates at most 70 material rows per page.
