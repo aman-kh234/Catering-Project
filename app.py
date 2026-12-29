@@ -7,6 +7,8 @@ from voice import transcribe_english
 import hashlib
 import pandas as pd
 from price_store import Store, HEAD, excel, read_excel, validate
+from datetime import datetime
+import re
 st.set_page_config(page_title='Catering Billing',page_icon='🍽️',layout='centered')
 init()
 st.markdown("""<style>
@@ -17,6 +19,21 @@ textarea, input {font-size: 16px !important;}
 </style>""", unsafe_allow_html=True)
 st.title('M.K. Crockery Rental')
 st.caption('Rental billing · V15')
+def generate_bill_filename(party_name, bill_date, bill_no):
+    party_name = re.sub(
+        r'[<>:"/\\|?*]', '', str(party_name)
+    ).strip()
+
+    party_name = re.sub(r'\s+', '_', party_name)
+
+    formatted_date = datetime.strptime(
+        str(bill_date), "%Y-%m-%d"
+    ).strftime("%d%b%Y").lower()
+
+    return (
+        f"{party_name}_{formatted_date}"
+        f"_billno{int(bill_no):05d}.pdf"
+    )
 new,master,old=st.tabs(['New bill','Price master','History'])
 with master:
     try:
@@ -201,7 +218,7 @@ with new:
             if st.button('Confirm and save bill',type='primary',disabled=unresolved or not broken_valid or not party.strip() or not business.strip() or not (items or broken) or st.session_state.get('saved_data')==data):
                 preview=pdf(0,data);bid=save_bill(data);st.session_state.saved=(bid,pdf(bid,data));st.session_state.saved_data=data
             if 'saved' in st.session_state and st.session_state.get('saved_data')==data:
-                bid,content=st.session_state.saved;st.success(f'Bill #{bid:05d} saved');st.download_button('Download PDF bill',content,f'BILL-{bid:05d}.pdf','application/pdf')
+                bid,content=st.session_state.saved;st.success(f'Bill #{bid:05d} saved');st.download_button('Download PDF bill',content,generate_bill_filename(data['party'], data['date'], bid),'application/pdf')
         except ValueError as e:st.error(str(e))
     elif 'parsed' in st.session_state:st.info('Text or voice instructions changed. Match materials again before saving.')
 with old:
@@ -245,7 +262,7 @@ with old:
                 st.dataframe(data['items'],hide_index=True)
                 if data.get('breakage'):
                     st.write('Breakage charges');st.dataframe(data['breakage'],hide_index=True)
-                st.download_button('Download saved PDF',pdf(bid,data),f'BILL-{bid:05d}.pdf','application/pdf',key=f'h{bid}')
+                st.download_button('Download saved PDF',pdf(bid,data),generate_bill_filename(data['party'], data['date'], bid),'application/pdf',key=f'h{bid}')
                 if st.button('Edit bill',key=f'editbill{bid}'):
                     st.session_state.history_open=bid
                     st.session_state.history_draft=json.loads(payload)
