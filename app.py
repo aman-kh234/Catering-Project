@@ -34,6 +34,43 @@ def generate_bill_filename(party_name, bill_date, bill_no):
         f"{party_name}_{formatted_date}"
         f"_billno{int(bill_no):05d}.pdf"
     )
+def discount_editor(prefix, mode='amount', value=0):
+    if not st.checkbox(
+        'Add discount',
+        value=bool(float(value)),
+        key=prefix + '_enabled'
+    ):
+        return 'amount', 0.0
+
+    col1, col2 = st.columns([4, 1])
+
+    with col2:
+        selected = st.selectbox(
+            'Type',
+            ['amount', 'percent'],
+            index=int(mode == 'percent'),
+            format_func=lambda x: '%' if x == 'percent' else '₹',
+            key=prefix + '_mode'
+        )
+
+    options = dict(
+        min_value=0.0,
+        value=float(value) if selected == mode else 0.0,
+        step=0.5,
+        key=prefix + '_' + selected
+    )
+
+    if selected == 'percent':
+        options['max_value'] = 100.0
+
+    with col1:
+        entered = st.number_input(
+            'Discount',
+            **options
+        )
+
+    return selected, float(entered)
+
 new,master,old=st.tabs(['New bill','Price master','History'])
 with master:
     try:
@@ -210,11 +247,12 @@ with new:
         broken,broken_valid=breakage_editor(broken,f'newbreak{rev}_{bkey}')
         kst=st.number_input('KST (INR)',min_value=0.0,value=float(result.get('kst',0)),key=f'kst{rev}') if st.checkbox('Add KST',value=bool(result.get('kst',0)),key=f'kc{rev}') else 0
         transport=st.number_input('To & fro (INR)',min_value=0.0,value=float(result['transport']),key=f't{rev}')
-        discount=st.number_input('Discount (INR)',min_value=0.0,value=float(result['discount']),key=f'd{rev}') if st.checkbox('Add discount',value=bool(result['discount']),key=f'dc{rev}') else 0
+        discount_mode,discount_value=discount_editor(f'discount{rev}',value=result['discount'])
         advance=st.number_input('Advance paid (INR)',min_value=0.0,value=float(result['advance']),key=f'a{rev}') if st.checkbox('Add advance paid',value=bool(result['advance']),key=f'ac{rev}') else 0
         try:
+            discount=discount_amount(items,transport,kst,broken,discount_mode,discount_value)
             sums=totals(items,transport,discount,advance,kst,broken);st.metric('Total',f'₹{Decimal(sums["balance"]):,.2f}')
-            data=dict(business=business,party=party,phone=phone,address=address,date=day.isoformat(),items=items,breakage=broken,kst=str(money(kst)),transport=str(money(transport)),discount=str(money(discount)),advance=str(money(advance)),**sums)
+            data=dict(business=business,party=party,phone=phone,address=address,date=day.isoformat(),items=items,breakage=broken,kst=str(money(kst)),transport=str(money(transport)),discount=str(money(discount)),discount_mode=discount_mode,discount_value=str(money(discount_value)),advance=str(money(advance)),**sums)
             if st.button('Confirm and save bill',type='primary',disabled=unresolved or not broken_valid or not party.strip() or not business.strip() or not (items or broken) or st.session_state.get('saved_data')==data):
                 preview=pdf(0,data);bid=save_bill(data);st.session_state.saved=(bid,pdf(bid,data));st.session_state.saved_data=data
             if 'saved' in st.session_state and st.session_state.get('saved_data')==data:
@@ -330,11 +368,15 @@ with old:
             for field,label in [('party','Customer name')]:
                 draft[field]=st.text_input(label,draft[field],key=f'{prefix}_{field}')
             draft['date']=st.date_input('Bill date',date.fromisoformat(draft['date']),key=prefix+'_date').isoformat()
-            for field,label in [('kst','KST INR'),('transport','To & fro INR'),('discount','Discount INR'),('advance','Advance paid INR')]:
+            for field,label in [('kst','KST INR'),('transport','To & fro INR'),('advance','Advance paid INR')]:
                 enabled=field not in ('kst','discount','advance') or st.checkbox('Add '+label.replace(' INR','').lower(),value=bool(float(draft.get(field,0))),key=f'{prefix}_{field}_enabled')
                 draft[field]=str(money(st.number_input(label,min_value=0.0,value=float(draft.get(field,0)),key=f'{prefix}_{field}'))) if enabled else '0.00'
             draft['breakage'],broken_valid=breakage_editor(draft.get('breakage',[]),f'histbreak_{bid}_{st.session_state.history_rev}')
+            discount_mode,discount_value=discount_editor(prefix+'_discount',draft.get('discount_mode','amount'),draft.get('discount_value',draft.get('discount',0)))
             try:
+                draft['discount_mode']=discount_mode
+                draft['discount_value']=str(money(discount_value))
+                draft['discount']=str(discount_amount(draft['items'],draft['transport'],draft.get('kst',0),draft['breakage'],discount_mode,discount_value))
                 draft.update(totals(draft['items'],draft['transport'],draft['discount'],draft['advance'],draft.get('kst',0),draft['breakage']))
                 st.metric('Updated total (last valid rows)' if not valid_rows else 'Updated total',f'₹{Decimal(draft["balance"]):,.2f}')
 

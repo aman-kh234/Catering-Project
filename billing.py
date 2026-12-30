@@ -59,6 +59,15 @@ def parse(text,aliases):
         out.append((qty,name,exact,suggestions))
     if not out:raise ValueError('Enter at least one item')
     return out
+def discount_amount(items, transport, kst, breakage, mode, value):
+    value = money(value)
+    if mode == 'percent':
+        if value > 100:
+            raise ValueError('Discount percentage cannot exceed 100')
+        gross = sum((money(i['rate'])*i['qty'] for i in list(items)+list(breakage)), Decimal(0)) + money(kst) + money(transport)
+        return money(gross * value / 100)
+    return value
+
 def totals(items,transport,discount,advance,kst=0,breakage=()):
     subtotal=sum((money(i['rate'])*i['qty'] for i in list(items)+list(breakage)),Decimal(0)); total=subtotal+money(kst)+money(transport)-money(discount)
     if total<0:raise ValueError('Discount exceeds bill amount')
@@ -159,6 +168,8 @@ def pdf(bid,d):
                 sums=[]
                 for label,key,sign in [('KST','kst',1),('To & fro','transport',1),('Discount','discount',-1),('Advance Paid','advance',-1)]:
                     v=money(d.get(key,0))
+                    if key == 'discount' and d.get('discount_mode') == 'percent':
+                        label = f"Discount ({money(d.get('discount_value',0)):g}%)"
                     if v:sums.append([label,f'{sign*v:,.2f}'])
                 sums.append(['Total',f'Rs. {final:,.2f}']);story.extend([table(sums,True),Spacer(1,9),Paragraph('<i>Thank you for your business!</i>',center)])
             return story
